@@ -56,6 +56,16 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_id, id);
 
+CREATE TABLE IF NOT EXISTS room_reads (
+  id BIGSERIAL PRIMARY KEY,
+  room_id BIGINT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  last_read_id BIGINT NOT NULL DEFAULT 0,
+  updated_at BIGINT NOT NULL,
+  UNIQUE(room_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_room_reads_user ON room_reads(user_id);
+
 CREATE TABLE IF NOT EXISTS files (
   id BIGSERIAL PRIMARY KEY,
   storage_key TEXT NOT NULL,

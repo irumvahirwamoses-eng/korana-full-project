@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../db/db');
 const { authMiddleware } = require('../lib/auth');
 const { wrap } = require('../lib/handler');
+const { latestMessageId, markRoomRead, roomReaders } = require('../lib/messages');
 
 const router = express.Router();
 
@@ -70,7 +71,12 @@ router.get(
        ORDER BY m.id DESC LIMIT $3`,
       [roomId, before, limit]
     );
-    res.json({ messages: rows.reverse() });
+
+    const latest = await latestMessageId(roomId);
+    await markRoomRead(roomId, req.user.id, latest);
+    const readers = await roomReaders(roomId);
+
+    res.json({ messages: rows.reverse(), readers });
   })
 );
 

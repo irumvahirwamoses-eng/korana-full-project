@@ -5,7 +5,6 @@ const db = require('../db/db');
 const { resolveUser } = require('../lib/auth');
 const { setIO } = require('../lib/io');
 const messages = require('../lib/messages');
-
 const online = new Map(); // userId -> Set(socketId)
 
 function broadcastPresence(io) {
@@ -88,6 +87,20 @@ function initSocket(server) {
         });
         io.to('room:' + room.id).emit('chat:message', message);
         if (ack) ack({ message });
+      } catch (err) {
+        console.error(err);
+        if (ack) ack({ error: 'Server error.' });
+      }
+    });
+
+    socket.on('chat:read', async ({ roomId } = {}, ack) => {
+      try {
+        const room = await db.get('SELECT * FROM rooms WHERE id = $1', [Number(roomId)]);
+        if (!room) return;
+        const latest = await messages.latestMessageId(room.id);
+        await messages.markRoomRead(room.id, user.id, latest);
+        socket.to('room:' + room.id).emit('chat:seen', { roomId: room.id, userId: user.id, lastReadId: latest });
+        if (ack) ack({ ok: true });
       } catch (err) {
         console.error(err);
         if (ack) ack({ error: 'Server error.' });

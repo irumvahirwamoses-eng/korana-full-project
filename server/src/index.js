@@ -16,6 +16,7 @@ const projectsRoutes = require('./routes/projects');
 const helpRoutes = require('./routes/help');
 const rosterRoutes = require('./routes/roster');
 const progressRoutes = require('./routes/progress');
+const aiRoutes = require('./routes/ai');
 
 async function main() {
   await migrate();
@@ -37,6 +38,7 @@ async function main() {
   app.use('/api/help', helpRoutes);
   app.use('/api/roster', rosterRoutes);
   app.use('/api/progress', progressRoutes);
+  app.use('/api/ai', aiRoutes);
 
   app.get('/api/health', (req, res) => res.json({ ok: true, name: 'korana' }));
 
