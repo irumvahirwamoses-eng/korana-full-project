@@ -96,6 +96,8 @@ You now have 4 values: `ACCOUNT_ID`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `BUCK
    | `ADMIN_PASSWORD` | a strong admin password |
    | `APP_TZ_OFFSET` | `2` (Rwanda is UTC+2) |
    | `MAX_UPLOAD_MB` | `300` |
+   | `GEMINI_API_KEY` | *(optional)* free key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) — enables the "Korana AI" assistant in chat |
+   | `GEMINI_MODEL` | `gemini-2.0-flash` |
 
 5. Click **Deploy**. Wait 2–5 minutes. When it finishes, you'll get a URL like:
    ```

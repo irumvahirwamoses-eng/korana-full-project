@@ -1,18 +1,21 @@
 export function formatTime(ts) {
-  if (!ts) return '';
-  const d = new Date(ts);
+  const ms = Number(ts);
+  if (!ms || Number.isNaN(ms)) return '';
+  const d = new Date(ms);
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 export function formatDateTime(ts) {
-  if (!ts) return '';
-  const d = new Date(ts);
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + formatTime(ts);
+  const ms = Number(ts);
+  if (!ms || Number.isNaN(ms)) return '';
+  const d = new Date(ms);
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + formatTime(ms);
 }
 
 export function timeAgo(ts) {
-  if (!ts) return '';
-  const diff = Date.now() - ts;
+  const ms = Number(ts);
+  if (!ms || Number.isNaN(ms)) return '';
+  const diff = Date.now() - ms;
   const m = Math.floor(diff / 60000);
   if (m < 1) return 'just now';
   if (m < 60) return `${m}m ago`;

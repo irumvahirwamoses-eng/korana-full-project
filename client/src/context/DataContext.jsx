@@ -115,7 +115,18 @@ export function DataProvider({ children }) {
     const onHelpRemoved = (id) => setRequests((prev) => prev.filter((r) => r.id !== id));
 
     const onChatMessage = (msg) => {
-      if (activeRoomRef.current !== msg.room_id) bumpRoomUnread(msg.room_id);
+      const isActive = activeRoomRef.current && String(msg.room_id) === String(activeRoomRef.current);
+      if (!isActive) {
+        bumpRoomUnread(msg.room_id);
+        const sender = msg.sender_name || 'Someone';
+        const preview =
+          msg.kind === 'file'
+            ? msg.file_name || 'sent a file'
+            : msg.kind === 'code'
+              ? 'sent code'
+              : (msg.body || '').slice(0, 80);
+        toast.push(`${sender}: ${preview}`, 'info', 5000);
+      }
     };
 
     const onPanic = (p) => {

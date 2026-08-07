@@ -14,6 +14,7 @@ import {
   Loader2,
   PackageOpen,
   Users,
+  Bot,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
@@ -22,6 +23,7 @@ import { api, uploadFile } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import { makeZip, humanFileList } from '../lib/upload';
 import { Avatar, Button, EmptyState, cn } from '../components/ui';
+import AiPanel from '../components/AiPanel';
 import { formatTime, formatBytes } from '../lib/format';
 
 export default function Chat() {
@@ -40,10 +42,18 @@ export default function Chat() {
   const [codeMode, setCodeMode] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [mobileChat, setMobileChat] = useState(false);
+  const [readers, setReaders] = useState([]);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiCode, setAiCode] = useState('');
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
   const endRef = useRef(null);
   const firstIdRef = useRef(null);
+  const messagesRef = useRef([]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     api.get('/rooms').then((d) => setRooms(d.rooms)).catch(() => {});
@@ -53,10 +63,41 @@ export default function Chat() {
     if (roomId) setMobileChat(true);
   }, [roomId]);
 
+  useEffect(() => {
+    const socket = getSocket();
+    const onChatMessage = (msg) => {
+      if (!activeRoomRef.current) return;
+      if (String(msg.room_id) !== String(activeRoomRef.current)) return;
+      setMessages((prev) => {
+        if (prev.some((m) => String(m.id) === String(msg.id))) return prev;
+        return [...prev, msg];
+      });
+      markRoomRead(activeRoomRef.current);
+      socket.emit('chat:read', { roomId: activeRoomRef.current });
+    };
+    const onChatSeen = (data) => {
+      if (String(data.roomId) !== String(activeRoomRef.current)) return;
+      setReaders((prev) => {
+        const next = prev.filter((r) => String(r.user_id) !== String(data.userId));
+        return [...next, { user_id: data.userId, last_read_id: data.lastReadId }];
+      });
+    };
+    socket.on('chat:message', onChatMessage);
+    socket.on('chat:seen', onChatSeen);
+    return () => {
+      socket.off('chat:message', onChatMessage);
+      socket.off('chat:seen', onChatSeen);
+    };
+  }, [markRoomRead]);
+
   const activeRoom = useMemo(
     () => rooms.find((r) => String(r.id) === String(roomId)) || null,
     [rooms, roomId]
   );
+  const activeRoomRef = useRef(activeRoom?.id ?? null);
+  useEffect(() => {
+    activeRoomRef.current = activeRoom?.id ?? null;
+  }, [activeRoom?.id]);
 
   useEffect(() => {
     setActiveRoom(activeRoom ? activeRoom.id : null);
@@ -74,6 +115,7 @@ export default function Chat() {
     try {
       const res = await api.get(`/rooms/${room.id}/messages?limit=60${before ? `&before=${before}` : ''}`);
       setMessages((prev) => (before ? [...res.messages, ...prev] : res.messages));
+      if (!before) setReaders(res.readers || []);
       if (res.messages.length > 0) firstIdRef.current = res.messages[0].id;
       setHasMore(res.messages.length === 60);
     } catch (e) {
@@ -83,9 +125,11 @@ export default function Chat() {
 
   useEffect(() => {
     setMessages([]);
+    setReaders([]);
     setLoading(true);
     if (activeRoom) {
       loadMessages(activeRoom).finally(() => setLoading(false));
+      getSocket().emit('chat:read', { roomId: activeRoom.id });
     } else {
       setLoading(false);
     }
@@ -108,6 +152,10 @@ export default function Chat() {
     const socket = getSocket();
     socket.emit('chat:send', { roomId: activeRoom.id, kind: codeMode ? 'code' : 'text', body }, (ack) => {
       if (ack && ack.error) toast.push(ack.error, 'error');
+      else if (ack && ack.message) {
+        setMessages((prev) => (prev.some((m) => String(m.id) === String(ack.message.id)) ? prev : [...prev, ack.message]));
+        socket.emit('chat:read', { roomId: activeRoom.id });
+      }
     });
     setText('');
   };
@@ -271,7 +319,21 @@ export default function Chat() {
               )}
 
               {messages.map((m) => (
-                <MessageBubble key={m.id} m={m} mine={m.sender_id === user?.id} onDownload={() => downloadFile(m.file_id, m.file_name)} />
+                <MessageBubble
+                  key={m.id}
+                  m={m}
+                  mine={m.sender_id === user?.id}
+                  onDownload={() => downloadFile(m.file_id, m.file_name)}
+                  onAskAi={() => {
+                    setAiCode(m.kind === 'code' ? m.body : '');
+                    setAiOpen(true);
+                  }}
+                  seenBy={
+                    m.sender_id === user?.id
+                      ? readers.filter((r) => String(r.user_id) !== String(user?.id))
+                      : []
+                  }
+                />
               ))}
               <div ref={endRef} />
             </div>
@@ -288,6 +350,16 @@ export default function Chat() {
             <div className="border-t bg-surface p-3">
               <div className="flex items-end gap-2">
                 <div className="flex shrink-0 flex-col gap-1">
+                  <button
+                    onClick={() => {
+                      setAiCode('');
+                      setAiOpen(true);
+                    }}
+                    title="Ask Korana AI"
+                    className="rounded-lg p-2 text-muted transition hover:bg-surface-2 hover:text-ink"
+                  >
+                    <Bot className="h-5 w-5" />
+                  </button>
                   <button
                     onClick={() => setCodeMode((v) => !v)}
                     title="Toggle code mode"
@@ -354,6 +426,8 @@ export default function Chat() {
           </>
         )}
       </div>
+
+      <AiPanel open={aiOpen} onClose={() => setAiOpen(false)} initialCode={aiCode} />
     </div>
   );
 }
@@ -388,7 +462,7 @@ function RoomRow({ room, active, unread, onClick }) {
   );
 }
 
-function MessageBubble({ m, mine, onDownload }) {
+function MessageBubble({ m, mine, onDownload, onAskAi, seenBy = [] }) {
   const [copied, setCopied] = useState(false);
 
   const copyCode = async () => {
@@ -400,6 +474,8 @@ function MessageBubble({ m, mine, onDownload }) {
       /* ignore */
     }
   };
+
+  const seenCount = seenBy.filter((r) => Number(r.last_read_id || 0) >= Number(m.id)).length;
 
   return (
     <div className={cn('flex gap-2.5', mine ? 'flex-row-reverse' : '')}>
@@ -416,17 +492,29 @@ function MessageBubble({ m, mine, onDownload }) {
         >
           {m.kind === 'code' && (
             <div className="relative">
-              <button
-                onClick={copyCode}
-                title="Copy code"
-                className={cn(
-                  'absolute right-2 top-2 rounded-md p-1 transition',
-                  mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-muted hover:bg-surface-2'
-                )}
-              >
-                {copied ? <Check className="h-3.5 w-3.5 text-helper" /> : <Copy className="h-3.5 w-3.5" />}
-              </button>
-              <pre className="overflow-x-auto rounded-lg bg-ink/90 p-3 pr-10 font-mono text-xs text-[#e2e8f0]">
+              <div className="absolute right-2 top-2 flex gap-1">
+                <button
+                  onClick={onAskAi}
+                  title="Ask Korana AI about this code"
+                  className={cn(
+                    'rounded-md p-1 transition',
+                    mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-muted hover:bg-surface-2'
+                  )}
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={copyCode}
+                  title="Copy code"
+                  className={cn(
+                    'rounded-md p-1 transition',
+                    mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-muted hover:bg-surface-2'
+                  )}
+                >
+                  {copied ? <Check className="h-3.5 w-3.5 text-helper" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+              <pre className="overflow-x-auto rounded-lg bg-ink/90 p-3 pr-16 font-mono text-xs text-[#e2e8f0]">
                 {m.body}
               </pre>
             </div>
@@ -447,7 +535,14 @@ function MessageBubble({ m, mine, onDownload }) {
 
           {m.kind === 'text' && <span className="whitespace-pre-wrap break-words">{m.body}</span>}
         </div>
-        <p className={cn('mt-1 px-1 text-[10px] text-muted', mine ? 'text-right' : '')}>{formatTime(m.created_at)}</p>
+        <p className={cn('mt-1 flex items-center gap-1 px-1 text-[10px]', mine ? 'justify-end text-right' : 'text-muted')}>
+          <span className="text-muted">{formatTime(m.created_at)}</span>
+          {mine && (
+            <span className={cn('font-medium', seenCount > 0 ? 'text-helper' : 'text-muted/70')}>
+              {seenCount > 0 ? (seenCount > 1 ? `Seen by ${seenCount}` : 'Seen') : 'Sent'}
+            </span>
+          )}
+        </p>
       </div>
     </div>
   );
