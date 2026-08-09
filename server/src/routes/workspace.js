@@ -2,11 +2,15 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const jwt = require('jsonwebtoken');
+const multer = require('multer');
+const AdmZip = require('adm-zip');
 const config = require('../config');
 const { resolveUser } = require('../lib/auth');
 const { now } = require('../lib/helpers');
 
 const router = express.Router();
+
+const upload = multer({ dest: config.tempDir, limits: { fileSize: config.maxUploadBytes } });
 
 // Auth middleware: token via Authorization header OR ?token= (for iframe previews).
 function authMw(req, res, next) {
@@ -90,27 +94,6 @@ function listTree(base, relBase = '') {
   return out;
 }
 
-function writeFileEntries(base, files, merge) {
-  fs.mkdirSync(base, { recursive: true });
-  for (const f of files || []) {
-    if (!f || typeof f.path !== 'string') continue;
-    const rel = safeRel(f.path);
-    if (!rel) continue;
-    const abs = absPath(base, '', rel);
-    if (!abs) continue;
-    if (f.isDir) {
-      fs.mkdirSync(abs, { recursive: true });
-      continue;
-    }
-    if (merge && fs.existsSync(abs)) continue;
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    const buf = f.binary
-      ? Buffer.from(f.binary, 'base64')
-      : Buffer.from(typeof f.content === 'string' ? f.content : '', 'utf8');
-    fs.writeFileSync(abs, buf);
-  }
-}
-
 // ---------------------- Workspaces CRUD ----------------------
 
 router.get('/', authMw, (req, res) => {
@@ -156,20 +139,41 @@ router.delete('/:name', authMw, (req, res) => {
   res.json({ ok: true });
 });
 
-// Import a whole folder at once (client zips, extracts paths client-side, sends JSON).
+// Import a whole folder at once (client zips it client-side, uploads the .zip).
 // merge=false → replaces the workspace content with the uploaded files.
-router.post('/:name/import', authMw, (req, res) => {
+router.post('/:name/import', authMw, upload.single('file'), (req, res) => {
   const name = sanitizeName(req.params.name);
   if (!name) return res.status(400).json({ error: 'Invalid name.' });
-  if (!req.body.files || !Array.isArray(req.body.files)) {
-    return res.status(400).json({ error: 'No files provided.' });
-  }
+  if (!req.file) return res.status(400).json({ error: 'No zip file provided.' });
   const root = workspaceRoot(req.user.id);
   const base = path.resolve(root, name);
   if (!base.startsWith(path.resolve(root))) return res.status(400).json({ error: 'Invalid name.' });
-  const merge = !!req.body.merge;
-  if (!fs.existsSync(base)) fs.mkdirSync(base, { recursive: true });
-  writeFileEntries(base, req.body.files, merge);
+  const merge = req.body.merge === 'true' || req.body.merge === '1';
+  if (!merge && fs.existsSync(base)) fs.rmSync(base, { recursive: true, force: true });
+  fs.mkdirSync(base, { recursive: true });
+
+  try {
+    const zip = new AdmZip(req.file.path);
+    const entries = zip.getEntries();
+    for (const entry of entries) {
+      if (entry.isDirectory) continue;
+      const rel = safeRel(entry.entryName.replace(/\\/g, '/'));
+      if (!rel) continue;
+      const abs = absPath(base, '', rel);
+      if (!abs) continue;
+      if (merge && fs.existsSync(abs)) continue;
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, entry.getData());
+    }
+  } catch (e) {
+    return res.status(400).json({ error: 'Invalid zip file.' });
+  } finally {
+    try {
+      fs.unlinkSync(req.file.path);
+    } catch {
+      /* ignore */
+    }
+  }
   res.json({ ok: true, name, merge });
 });
 

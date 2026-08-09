@@ -73,7 +73,7 @@ async function main() {
 
   server.listen(config.port, () => {
     const mode = config.databaseUrl ? 'Postgres (Neon)' : 'SQLite (local)';
-    const storage = config.r2.enabled ? 'Cloudflare R2' : 'local disk';
+    const storage = config.s3.enabled ? 'S3 (Backblaze B2)' : 'local disk';
     console.log(`[korana] Server running on http://localhost:${config.port}`);
     console.log(`[korana] Database: ${mode}  |  File storage: ${storage}`);
   });

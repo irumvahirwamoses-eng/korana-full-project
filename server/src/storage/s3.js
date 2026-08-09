@@ -10,11 +10,12 @@ const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const config = require('../config');
 
 const client = new S3Client({
-  region: 'auto',
-  endpoint: `https://${config.r2.accountId}.r2.cloudflarestorage.com`,
+  region: config.s3.region,
+  endpoint: config.s3.endpoint,
+  forcePathStyle: true,
   credentials: {
-    accessKeyId: config.r2.accessKeyId,
-    secretAccessKey: config.r2.secretAccessKey,
+    accessKeyId: config.s3.accessKeyId,
+    secretAccessKey: config.s3.secretAccessKey,
   },
 });
 
@@ -27,7 +28,7 @@ async function save(buffer, originalName, mime) {
   const key = makeKey(originalName);
   await client.send(
     new PutObjectCommand({
-      Bucket: config.r2.bucket,
+      Bucket: config.s3.bucket,
       Key: key,
       Body: buffer,
       ContentType: mime || 'application/octet-stream',
@@ -37,14 +38,14 @@ async function save(buffer, originalName, mime) {
 }
 
 async function getDownloadUrl(key) {
-  return getSignedUrl(client, new GetObjectCommand({ Bucket: config.r2.bucket, Key: key }), {
+  return getSignedUrl(client, new GetObjectCommand({ Bucket: config.s3.bucket, Key: key }), {
     expiresIn: 600,
   });
 }
 
 async function remove(key) {
   try {
-    await client.send(new DeleteObjectCommand({ Bucket: config.r2.bucket, Key: key }));
+    await client.send(new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: key }));
   } catch {
     /* ignore */
   }

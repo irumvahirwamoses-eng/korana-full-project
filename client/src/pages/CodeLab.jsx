@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { api, getToken } from '../lib/api';
+import { api, getToken, uploadFile } from '../lib/api';
 import { makeZip } from '../lib/upload';
 import { Button, EmptyState, Spinner, cn } from '../components/ui';
 
@@ -29,10 +29,6 @@ function extOf(p) {
 }
 
 const BINARY_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp', 'woff', 'woff2', 'ttf', 'zip', 'pdf', 'mp3', 'mp4']);
-
-function isBinaryPath(p) {
-  return BINARY_EXTS.has(extOf(p));
-}
 
 function IconFor({ node }) {
   const ext = extOf(node.name || node.path);
@@ -240,35 +236,21 @@ export default function CodeLab() {
     try {
       const zip = await makeZip(arr);
       if (!zip) throw new Error('Could not zip the folder.');
-      const JSZip = (await import('jszip')).default;
-      const zipData = await JSZip.loadAsync(zip);
-      const files = [];
-      for (const [name, entry] of Object.entries(zipData.files || {})) {
-        if (entry.dir) continue;
-        const parts = name.split('/').filter(Boolean);
-        if (parts.length === 0) continue;
-        if (parts.some((p) => p === '..')) continue;
-        const rel = parts.join('/');
-        const last = parts[parts.length - 1];
-        if (last.startsWith('.')) continue;
-        if (isBinaryPath(rel)) {
-          const binary = await entry.async('base64');
-          files.push({ path: rel, binary });
-        } else {
-          const text = await entry.async('string');
-          files.push({ path: rel, content: text });
-        }
-      }
-      if (files.length === 0) throw new Error('No readable files in that folder.');
-      if (!active) {
+      let target = active;
+      if (!target) {
         const name = (zip.name.replace(/\.zip$/i, '').split('/')[0] || 'my-project').replace(/[\\/:*?"<>|]/g, '_');
         const created = await api.post('/workspace', { name });
-        await api.post(`/workspace/${encodeURIComponent(created.name)}/import`, { files, merge: false });
+        target = created.name;
+      }
+      const form = new FormData();
+      form.append('file', zip);
+      form.append('merge', active ? 'true' : 'false');
+      toast.push('Uploading folder…', 'info', 3000);
+      await uploadFile(`/workspace/${encodeURIComponent(target)}/import`, form);
+      if (!active) {
         await load();
-        await openWorkspace(created.name);
+        await openWorkspace(target);
       } else {
-        toast.push('Merging files…', 'info', 2000);
-        await api.post(`/workspace/${encodeURIComponent(active)}/import`, { files, merge: true });
         await loadTree(active);
       }
       toast.push('Imported.', 'success');
