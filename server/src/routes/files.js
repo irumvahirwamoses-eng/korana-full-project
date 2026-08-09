@@ -47,13 +47,17 @@ router.post(
       [f.id]
     );
 
+    // kind is 'file', 'voice' (or anything else for a media message)
+    const messageKind = String(req.body.kind || 'file');
+    const replyToId = req.body.replyToId ? Number(req.body.replyToId) : null;
+
     let message = null;
     if (roomId) {
       message = await getMessage(
         (
           await db.run(
-            'INSERT INTO messages (room_id, sender_id, kind, body, file_id, created_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-            [roomId, req.user.id, 'file', JSON.stringify({ fileId: fileRow.id }), fileRow.id, now()]
+            'INSERT INTO messages (room_id, sender_id, kind, body, file_id, reply_to_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
+            [roomId, req.user.id, messageKind, JSON.stringify({ fileId: fileRow.id }), fileRow.id, replyToId, now()]
           )
         ).id
       );

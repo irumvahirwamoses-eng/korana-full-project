@@ -68,7 +68,11 @@ router.post(
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
       console.error('[ai] upstream error', r.status, JSON.stringify(data).slice(0, 300));
-      return res.status(502).json({ error: 'AI service error. Check the Gemini API key and model name.' });
+      const detail =
+        data?.error?.message ||
+        (data?.error?.status ? data.error.status : '') ||
+        'Check the Gemini API key and model name.';
+      return res.status(502).json({ error: `Gemini error: ${detail}` });
     }
 
     const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';

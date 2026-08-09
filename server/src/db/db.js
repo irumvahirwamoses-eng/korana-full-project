@@ -54,6 +54,30 @@ async function run(text, params = []) {
   return { id: Number(info.lastInsertRowid), changes: Number(info.changes) };
 }
 
+async function columnExists(table, column) {
+  if (driver === 'pg') {
+    const rows = await query(
+      'SELECT 1 FROM information_schema.columns WHERE table_name = $1 AND column_name = $2',
+      [table, column]
+    );
+    return rows.length > 0;
+  }
+  return sqlite
+    .prepare(`PRAGMA table_info(${table})`)
+    .all()
+    .some((c) => c.name === column);
+}
+
+async function addColumnIfMissing(table, column, def) {
+  if (await columnExists(table, column)) return;
+  if (driver === 'pg') {
+    await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+  } else {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+  }
+  console.log(`[korana] migrated: added ${table}.${column}`);
+}
+
 async function migrate() {
   const schemaFile = driver === 'pg' ? 'schema.pg.sql' : 'schema.sqlite.sql';
   const sql = fs.readFileSync(path.join(__dirname, schemaFile), 'utf8');
@@ -62,6 +86,57 @@ async function migrate() {
   } else {
     sqlite.exec(sql);
   }
+
+  // ---------------------------------------------------------------
+  // Incremental migrations for databases created before these
+  // features existed. CREATE TABLE IF NOT EXISTS cannot add columns,
+  // so we ALTER existing tables explicitly here.
+  // ---------------------------------------------------------------
+  await addColumnIfMissing('messages', 'reply_to_id', 'INTEGER');
+  await addColumnIfMissing('messages', 'edited_at', 'INTEGER');
+  await addColumnIfMissing('messages', 'deleted_at', 'INTEGER');
+
+  // Rooms CHECK constraint already allows 'dm' in fresh schemas. For
+  // older databases the constraint restricted type, which would reject
+  // DM rooms — detect and relax it by rebuilding the table.
+  if (driver === 'pg') {
+    const chk = await query(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+       WHERE conrelid = 'rooms'::regclass AND contype = 'c'`
+    );
+    if (chk.some((r) => r.def && !r.def.includes("'dm'"))) {
+      await pool.query("ALTER TABLE rooms DROP CONSTRAINT rooms_type_check");
+      await pool.query(
+        "ALTER TABLE rooms ADD CONSTRAINT rooms_type_check CHECK (type IN ('global','help','dm'))"
+      );
+      console.log('[korana] migrated: rooms.type now allows dm');
+    }
+  } else {
+    const roomsDdl = (
+      await get("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'rooms'")
+    )?.sql;
+if (roomsDdl && !roomsDdl.includes('dm')) {
+      sqlite.exec('PRAGMA foreign_keys = OFF;');
+      sqlite.exec('BEGIN;');
+      sqlite.exec(
+        `CREATE TABLE rooms_new (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           type TEXT NOT NULL CHECK (type IN ('global','help','dm')),
+           name TEXT,
+           help_request_id INTEGER,
+           created_at INTEGER NOT NULL
+         );
+         INSERT INTO rooms_new (id, type, name, help_request_id, created_at)
+           SELECT id, type, name, help_request_id, created_at FROM rooms;
+         DROP TABLE rooms;
+         ALTER TABLE rooms_new RENAME TO rooms;`
+      );
+      sqlite.exec('COMMIT;');
+      sqlite.exec('PRAGMA foreign_keys = ON;');
+      console.log('[korana] migrated: rooms.type now allows dm');
+    }
+  }
+
   await ensureGlobalRoom();
   await ensureAdmin();
 }

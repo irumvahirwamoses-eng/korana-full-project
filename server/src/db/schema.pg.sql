@@ -30,7 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_roster_date ON daily_rosters(date);
 
 CREATE TABLE IF NOT EXISTS rooms (
   id BIGSERIAL PRIMARY KEY,
-  type TEXT NOT NULL CHECK (type IN ('global','help')),
+  type TEXT NOT NULL CHECK (type IN ('global','help','dm')),
   name TEXT,
   help_request_id BIGINT,
   created_at BIGINT NOT NULL
@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS messages (
   kind TEXT NOT NULL DEFAULT 'text',
   body TEXT,
   file_id BIGINT,
+  reply_to_id BIGINT,
+  edited_at BIGINT,
+  deleted_at BIGINT,
   created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_id, id);

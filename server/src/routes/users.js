@@ -6,6 +6,18 @@ const { wrap } = require('../lib/handler');
 const router = express.Router();
 
 router.get(
+  '/',
+  authMiddleware,
+  wrap(async (req, res) => {
+    const users = await db.query(
+      'SELECT id, full_name, base_role, status FROM users WHERE id <> $1 ORDER BY full_name',
+      [req.user.id]
+    );
+    res.json({ users });
+  })
+);
+
+router.get(
   '/status',
   authMiddleware,
   wrap(async (req, res) => {

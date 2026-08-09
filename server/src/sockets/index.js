@@ -6,9 +6,15 @@ const { resolveUser } = require('../lib/auth');
 const { setIO } = require('../lib/io');
 const messages = require('../lib/messages');
 const online = new Map(); // userId -> Set(socketId)
+const typing = new Map(); // roomId -> Map(userId, timeout)
 
 function broadcastPresence(io) {
   io.emit('presence:update', { online: [...online.keys()] });
+}
+
+async function joinMemberships(io, socket) {
+  const rows = await db.query('SELECT room_id FROM room_members WHERE user_id = $1', [socket.user.id]);
+  for (const r of rows) socket.join('room:' + r.room_id);
 }
 
 function initSocket(server) {
@@ -42,8 +48,7 @@ function initSocket(server) {
     const global = await db.get('SELECT id FROM rooms WHERE type = $1', ['global']);
     if (global) socket.join('room:' + global.id);
 
-    const helpRooms = await db.query('SELECT room_id FROM room_members WHERE user_id = $1', [user.id]);
-    for (const r of helpRooms) socket.join('room:' + r.room_id);
+    await joinMemberships(io, socket);
 
     socket.emit('presence:init', { online: [...online.keys()] });
     broadcastPresence(io);
@@ -56,7 +61,7 @@ function initSocket(server) {
       }
     });
 
-    socket.on('chat:send', async ({ roomId, kind, body } = {}, ack) => {
+    socket.on('chat:send', async ({ roomId, kind, body, replyToId, fileId } = {}, ack) => {
       try {
         const room = await db.get('SELECT * FROM rooms WHERE id = $1', [Number(roomId)]);
         if (!room) {
@@ -73,6 +78,7 @@ function initSocket(server) {
             return;
           }
         }
+        // Text/code path (voice/file go through the upload route)
         const safeKind = kind === 'code' ? 'code' : 'text';
         const text = String(body || '').trim();
         if (!text) {
@@ -84,6 +90,7 @@ function initSocket(server) {
           senderId: user.id,
           kind: safeKind,
           body: text,
+          replyToId,
         });
         io.to('room:' + room.id).emit('chat:message', message);
         if (ack) ack({ message });
@@ -91,6 +98,57 @@ function initSocket(server) {
         console.error(err);
         if (ack) ack({ error: 'Server error.' });
       }
+    });
+
+    socket.on('chat:edit', async ({ messageId, body } = {}, ack) => {
+      try {
+        const msg = await db.get('SELECT * FROM messages WHERE id = $1', [Number(messageId)]);
+        if (!msg) {
+          if (ack) ack({ error: 'Message not found.' });
+          return;
+        }
+        if (msg.sender_id !== user.id) {
+          if (ack) ack({ error: 'You can only edit your own messages.' });
+          return;
+        }
+        const text = String(body || '').trim();
+        if (!text) {
+          if (ack) ack({ error: 'Message cannot be empty.' });
+          return;
+        }
+        const updated = await messages.editMessage({ id: msg.id, body: text });
+        if (updated) io.to('room:' + msg.room_id).emit('chat:edit', updated);
+        if (ack) ack({ message: updated });
+      } catch (err) {
+        console.error(err);
+        if (ack) ack({ error: 'Server error.' });
+      }
+    });
+
+    socket.on('chat:delete', async ({ messageId } = {}, ack) => {
+      try {
+        const msg = await db.get('SELECT * FROM messages WHERE id = $1', [Number(messageId)]);
+        if (!msg) {
+          if (ack) ack({ error: 'Message not found.' });
+          return;
+        }
+        if (msg.sender_id !== user.id) {
+          if (ack) ack({ error: 'You can only delete your own messages.' });
+          return;
+        }
+        const updated = await messages.deleteMessage(msg.id);
+        if (updated) io.to('room:' + msg.room_id).emit('chat:delete', { id: updated.id, room_id: updated.room_id });
+        if (ack) ack({ ok: true });
+      } catch (err) {
+        console.error(err);
+        if (ack) ack({ error: 'Server error.' });
+      }
+    });
+
+    socket.on('chat:typing', ({ roomId } = {}) => {
+      const rid = Number(roomId);
+      if (!rid) return;
+      socket.to('room:' + rid).emit('chat:typing', { roomId: rid, userId: user.id, fullName: user.full_name });
     });
 
     socket.on('chat:read', async ({ roomId } = {}, ack) => {

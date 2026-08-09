@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, MessageSquare, LifeBuoy, FolderArchive, CalendarClock, LogOut, Handshake } from 'lucide-react';
+import { LayoutDashboard, MessageSquare, LifeBuoy, FolderArchive, CalendarClock, LogOut, Handshake, Code2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { Avatar, RoleBadge, cn } from '../ui';
@@ -14,6 +14,7 @@ export function useNavItems() {
     { to: '/chat', label: 'Chat', icon: MessageSquare, badge: totalUnread },
     { to: '/help', label: 'Help', icon: LifeBuoy },
     { to: '/projects', label: 'Projects', icon: FolderArchive },
+    { to: '/codelab', label: 'CodeLab', icon: Code2 },
   ];
   if (user?.effectiveRole === 'admin') {
     items.push({ to: '/roster', label: 'Roster', icon: CalendarClock });

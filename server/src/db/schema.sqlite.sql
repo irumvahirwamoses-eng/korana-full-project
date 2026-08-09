@@ -30,7 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_roster_date ON daily_rosters(date);
 
 CREATE TABLE IF NOT EXISTS rooms (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  type TEXT NOT NULL CHECK (type IN ('global','help')),
+  type TEXT NOT NULL CHECK (type IN ('global','help','dm')),
   name TEXT,
   help_request_id INTEGER,
   created_at INTEGER NOT NULL
@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS messages (
   kind TEXT NOT NULL DEFAULT 'text',
   body TEXT,
   file_id INTEGER,
+  reply_to_id INTEGER,
+  edited_at INTEGER,
+  deleted_at INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_id, id);

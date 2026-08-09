@@ -7,6 +7,7 @@ import Chat from './pages/Chat';
 import Help from './pages/Help';
 import Projects from './pages/Projects';
 import Roster from './pages/Roster';
+import CodeLab from './pages/CodeLab';
 import { Spinner } from './components/ui';
 
 function Loading() {
@@ -49,6 +50,7 @@ export default function App() {
         <Route path="chat/:roomId" element={<Chat />} />
         <Route path="help" element={<Help />} />
         <Route path="projects" element={<Projects />} />
+        <Route path="codelab" element={<CodeLab />} />
         <Route
           path="roster"
           element={

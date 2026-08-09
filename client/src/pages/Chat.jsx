@@ -1,20 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  Hash,
   MessageSquare,
-  Send,
-  Code2,
+  Users,
+  Hash,
   Paperclip,
-  File as FileIcon,
-  Download,
+  Code2,
+  Send,
+  ArrowLeft,
+  Bot,
   Copy,
   Check,
-  ArrowLeft,
+  Download,
+  File as FileIcon,
   Loader2,
-  PackageOpen,
-  Users,
-  Bot,
+  Mic,
+  Square,
+  Reply as ReplyIcon,
+  Pencil,
+  Trash2,
+  X,
+  Search,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
@@ -22,93 +30,99 @@ import { useToast } from '../context/ToastContext';
 import { api, uploadFile } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import { makeZip, humanFileList } from '../lib/upload';
-import { Avatar, Button, EmptyState, cn } from '../components/ui';
+import { formatBytes, formatTime } from '../lib/format';
+import { Avatar, Button, EmptyState, Spinner, cn } from '../components/ui';
 import AiPanel from '../components/AiPanel';
-import { formatTime, formatBytes } from '../lib/format';
+
+const ROLE_COLORS = { admin: 'text-admin', helper: 'text-helper', student: 'text-student' };
+
+function emojiFor(name) {
+  return String(name || '?').trim().slice(0, 1).toUpperCase() || '?';
+}
 
 export default function Chat() {
   const { roomId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { markRoomRead, setActiveRoom, unread } = useData();
+  const { markRoomRead, setActiveRoom, unread, users, onlineIds, refreshUsers } = useData();
   const toast = useToast();
 
   const [rooms, setRooms] = useState([]);
   const [messages, setMessages] = useState([]);
+  const [readers, setReaders] = useState([]);
+  const [text, setText] = useState('');
+  const [codeMode, setCodeMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
-  const [text, setText] = useState('');
-  const [codeMode, setCodeMode] = useState(false);
   const [uploading, setUploading] = useState(0);
-  const [mobileChat, setMobileChat] = useState(false);
-  const [readers, setReaders] = useState([]);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiCode, setAiCode] = useState('');
+  const [mobileChat, setMobileChat] = useState(false);
+
+  // new message features
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [classmates, setClassmates] = useState([]);
+  const [classFilter, setClassFilter] = useState('all');
+  const [dmBusy, setDmBusy] = useState(null);
+  const [typingUsers, setTypingUsers] = useState([]);
+  const [recording, setRecording] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
+  const micRef = useRef(null);
   const endRef = useRef(null);
-  const firstIdRef = useRef(null);
-  const messagesRef = useRef([]);
+  const firstIdRef = useRef(0);
+  const activeRoomRef = useRef(null);
+  const typingTimerRef = useRef(null);
+  const textRef = useRef(text);
+  textRef.current = text;
 
+  const messagesRef = useRef(messages);
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
 
   useEffect(() => {
-    api.get('/rooms').then((d) => setRooms(d.rooms)).catch(() => {});
+    api
+      .get('/rooms')
+      .then((d) => setRooms(d.rooms || []))
+      .catch(() => {});
   }, []);
+
+  // classmates
+  useEffect(() => {
+    refreshUsers();
+    (async () => {
+      try {
+        const d = await api.get('/users');
+        setClassmates(d.users || []);
+      } catch {
+        /* ignore */
+      }
+    })();
+  }, [refreshUsers]);
 
   useEffect(() => {
     if (roomId) setMobileChat(true);
   }, [roomId]);
 
-  useEffect(() => {
-    const socket = getSocket();
-    const onChatMessage = (msg) => {
-      if (!activeRoomRef.current) return;
-      if (String(msg.room_id) !== String(activeRoomRef.current)) return;
-      setMessages((prev) => {
-        if (prev.some((m) => String(m.id) === String(msg.id))) return prev;
-        return [...prev, msg];
-      });
-      markRoomRead(activeRoomRef.current);
-      socket.emit('chat:read', { roomId: activeRoomRef.current });
-    };
-    const onChatSeen = (data) => {
-      if (String(data.roomId) !== String(activeRoomRef.current)) return;
-      setReaders((prev) => {
-        const next = prev.filter((r) => String(r.user_id) !== String(data.userId));
-        return [...next, { user_id: data.userId, last_read_id: data.lastReadId }];
-      });
-    };
-    socket.on('chat:message', onChatMessage);
-    socket.on('chat:seen', onChatSeen);
-    return () => {
-      socket.off('chat:message', onChatMessage);
-      socket.off('chat:seen', onChatSeen);
-    };
-  }, [markRoomRead]);
-
   const activeRoom = useMemo(
     () => rooms.find((r) => String(r.id) === String(roomId)) || null,
     [rooms, roomId]
   );
-  const activeRoomRef = useRef(activeRoom?.id ?? null);
+  const activeRoomRef2 = useRef(activeRoom?.id ?? null);
   useEffect(() => {
     activeRoomRef.current = activeRoom?.id ?? null;
+    activeRoomRef2.current = activeRoom?.id ?? null;
   }, [activeRoom?.id]);
 
   useEffect(() => {
     setActiveRoom(activeRoom ? activeRoom.id : null);
     return () => setActiveRoom(null);
   }, [activeRoom, setActiveRoom]);
-
-  useEffect(() => {
-    if (activeRoom) {
-      markRoomRead(activeRoom.id);
-    }
-  }, [activeRoom, messages.length, markRoomRead]);
 
   const loadMessages = useCallback(async (room, before = 0) => {
     if (!room) return;
@@ -137,7 +151,7 @@ export default function Chat() {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [messages.length, typingUsers.length]);
 
   const loadMore = async () => {
     if (!activeRoom || loadingMore || !hasMore) return;
@@ -146,18 +160,105 @@ export default function Chat() {
     setLoadingMore(false);
   };
 
-  const send = () => {
+  const updateMessage = (msg) => {
+    setMessages((prev) =>
+      prev.some((m) => String(m.id) === String(msg.id)) ? prev.map((m) => (String(m.id) === String(msg.id) ? msg : m)) : [...prev, msg]
+    );
+  };
+
+  const socket = getSocket();
+  useEffect(() => {
+    const onChatMessage = (msg) => {
+      if (!activeRoomRef.current) return;
+      if (String(msg.room_id) !== String(activeRoomRef.current)) return;
+      updateMessage(msg);
+      markRoomRead(activeRoomRef.current);
+      socket.emit('chat:read', { roomId: activeRoomRef.current });
+    };
+    const onChatSeen = (data) => {
+      if (String(data.roomId) !== String(activeRoomRef.current)) return;
+      setReaders((prev) => {
+        const next = prev.filter((r) => String(r.user_id) !== String(data.userId));
+        return [...next, { user_id: data.userId, last_read_id: data.lastReadId }];
+      });
+    };
+    const onChatEdit = (msg) => {
+      if (String(msg.room_id) !== String(activeRoomRef.current)) return;
+      setMessages((prev) => prev.map((m) => (String(m.id) === String(msg.id) ? msg : m)));
+    };
+    const onChatDelete = (data) => {
+      if (String(data.room_id) !== String(activeRoomRef.current)) return;
+      setMessages((prev) => prev.filter((m) => String(m.id) !== String(data.id)));
+    };
+    const onTyping = (data) => {
+      if (!activeRoomRef.current) return;
+      if (String(data.roomId) !== String(activeRoomRef.current)) return;
+      if (String(data.userId) === String(user?.id)) return;
+      setTypingUsers((prev) => {
+        if (prev.some((t) => t.userId === data.userId)) return prev;
+        return [...prev, { userId: data.userId, fullName: data.fullName }];
+      });
+      setTimeout(() => {
+        setTypingUsers((prev) => prev.filter((t) => t.userId !== data.userId));
+      }, 2500);
+    };
+
+    socket.on('chat:message', onChatMessage);
+    socket.on('chat:seen', onChatSeen);
+    socket.on('chat:edit', onChatEdit);
+    socket.on('chat:delete', onChatDelete);
+    socket.on('chat:typing', onTyping);
+    return () => {
+      socket.off('chat:message', onChatMessage);
+      socket.off('chat:seen', onChatSeen);
+      socket.off('chat:edit', onChatEdit);
+      socket.off('chat:delete', onChatDelete);
+      socket.off('chat:typing', onTyping);
+    };
+  }, [socket, markRoomRead, user?.id]);
+
+  const sendText = () => {
     const body = text.trim();
     if (!body || !activeRoom) return;
-    const socket = getSocket();
-    socket.emit('chat:send', { roomId: activeRoom.id, kind: codeMode ? 'code' : 'text', body }, (ack) => {
-      if (ack && ack.error) toast.push(ack.error, 'error');
-      else if (ack && ack.message) {
-        setMessages((prev) => (prev.some((m) => String(m.id) === String(ack.message.id)) ? prev : [...prev, ack.message]));
-        socket.emit('chat:read', { roomId: activeRoom.id });
+    if (editing) {
+      socket.emit('chat:edit', { messageId: editing.id, body }, (ack) => {
+        if (ack && ack.error) toast.push(ack.error, 'error');
+        else {
+          setEditing(null);
+          setText('');
+        }
+      });
+      setText('');
+      return;
+    }
+    socket.emit(
+      'chat:send',
+      { roomId: activeRoom.id, kind: codeMode ? 'code' : 'text', body, replyToId: replyingTo?.id },
+      (ack) => {
+        if (ack && ack.error) toast.push(ack.error, 'error');
+        else if (ack && ack.message) {
+          updateMessage(ack.message);
+          socket.emit('chat:read', { roomId: activeRoom.id });
+        }
       }
-    });
+    );
     setText('');
+    setReplyingTo(null);
+  };
+
+  const notifyTyping = () => {
+    if (!activeRoom) return;
+    if (typingTimerRef.current) return;
+    typingTimerRef.current = true;
+    socket.emit('chat:typing', { roomId: activeRoom.id });
+    setTimeout(() => {
+      typingTimerRef.current = false;
+    }, 2500);
+  };
+
+  const onInput = (e) => {
+    setText(e.target.value);
+    notifyTyping();
   };
 
   const onPickFiles = async (e, { folder } = {}) => {
@@ -179,14 +280,63 @@ export default function Chat() {
     const fd = new FormData();
     fd.append('file', file);
     fd.append('roomId', String(activeRoom.id));
+    if (replyingTo) fd.append('replyToId', String(replyingTo.id));
     try {
       setUploading(1);
       await uploadFile('/files', fd, (p) => setUploading(p));
+      setReplyingTo(null);
       toast.push('File sent to the room.', 'success');
     } catch (err) {
       toast.push(err.message, 'error');
     } finally {
       setUploading(0);
+    }
+  };
+
+  const sendVoice = async (blob) => {
+    if (!activeRoom || !blob) return;
+    setVoiceBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', new File([blob], `voice-${Date.now()}.webm`, { type: 'audio/webm' }));
+      fd.append('kind', 'voice');
+      fd.append('roomId', String(activeRoom.id));
+      if (replyingTo) fd.append('replyToId', String(replyingTo.id));
+      await uploadFile('/files', fd);
+      setReplyingTo(null);
+    } catch (err) {
+      toast.push(err.message, 'error');
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const toggleRecording = async () => {
+    if (recording) {
+      micRef.current?.stream?.getTracks().forEach((t) => t.stop());
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micRef.current = { stream };
+      const chunks = [];
+      const rec = new MediaRecorder(stream);
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(chunks, { type: 'audio/webm' });
+        sendVoice(blob);
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+      };
+      rec.start();
+      micRef.current.record = rec;
+      setRecording(true);
+      toast.push('Recording… tap the mic again to stop.', 'info', 3000);
+    } catch {
+      toast.push('Microphone not available.', 'error');
     }
   };
 
@@ -208,10 +358,48 @@ export default function Chat() {
     navigate('/chat/' + room.id);
     setMobileChat(true);
     markRoomRead(room.id);
+    setReplyingTo(null);
+    setEditing(null);
+  };
+
+  const startDm = async (peerId) => {
+    if (!peerId) return;
+    setDmBusy(peerId);
+    try {
+      const d = await api.post('/rooms/dm', { userId: peerId });
+      if (!d.room) throw new Error(d.error || 'Could not open a direct chat.');
+      const peer = classmates.find((c) => String(c.id) === String(peerId));
+      setRooms((prev) => {
+        if (prev.some((r) => String(r.id) === String(d.room.id))) return prev.map((r) => (String(r.id) === String(d.room.id) ? { ...r, peer_name: peer?.full_name || d.room.name, peer_id: peerId } : r));
+        const room = { ...d.room, peer_id: peerId, peer_name: peer?.full_name || d.room.name };
+        return [...prev, room];
+      });
+      navigate('/chat/' + d.room.id);
+      setMobileChat(true);
+    } catch (e) {
+      toast.push(e.message || 'Could not open a direct chat.', 'error');
+    } finally {
+      setDmBusy(null);
+    }
+  };
+
+  const deleteMessageLocal = (id) => {
+    if (!window.confirm('Delete this message for everyone?')) return;
+    socket.emit('chat:delete', { messageId: id }, (ack) => {
+      if (ack && ack.error) toast.push(ack.error, 'error');
+      else setMessages((prev) => prev.filter((m) => String(m.id) !== String(id)));
+    });
   };
 
   const globalRoom = rooms.find((r) => r.type === 'global');
   const helpRooms = rooms.filter((r) => r.type === 'help');
+  const dmRooms = rooms.filter((r) => r.type === 'dm');
+
+  const filteredClassmates = classmates.filter((c) => {
+    if (classFilter === 'online' && !onlineIds.has(c.id)) return false;
+    if (classFilter === 'helpers' && c.base_role !== 'helper' && c.base_role !== 'admin') return false;
+    return true;
+  });
 
   return (
     <div className="-mx-3 -my-5 flex h-[calc(100dvh-7.5rem)] sm:-mx-6 lg:h-[calc(100dvh-3.5rem)]">
@@ -235,6 +423,21 @@ export default function Chat() {
             />
           )}
 
+          {dmRooms.length > 0 && (
+            <div className="px-4 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Direct messages
+            </div>
+          )}
+          {dmRooms.map((r) => (
+            <RoomRow
+              key={r.id}
+              room={{ ...r, label: r.peer_name || 'Direct message', subtitle: 'Direct message' }}
+              active={activeRoom?.id === r.id}
+              unread={unread[r.id]}
+              onClick={() => openRoom(r)}
+            />
+          ))}
+
           {helpRooms.length > 0 && (
             <div className="px-4 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted">
               Help sessions
@@ -250,12 +453,59 @@ export default function Chat() {
             />
           ))}
 
+          {/* Classmates directory */}
+          <div className="px-4 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted">
+            Classmates
+          </div>
+          <div className="mb-1 flex gap-1 px-4 pb-1">
+            {[
+              { v: 'all', l: 'All' },
+              { v: 'online', l: 'In lab' },
+              { v: 'helpers', l: 'Helpers' },
+            ].map((o) => (
+              <button
+                key={o.v}
+                onClick={() => setClassFilter(o.v)}
+                className={cn(
+                  'rounded-full px-2.5 py-0.5 text-[11px] font-medium transition',
+                  classFilter === o.v ? 'bg-accent text-accent-contrast' : 'bg-surface-2 text-muted hover:text-ink'
+                )}
+              >
+                {o.l}
+              </button>
+            ))}
+          </div>
+          <div className="max-h-56 overflow-y-auto pb-2">
+            {filteredClassmates.map((c) => {
+              const isOnline = onlineIds.has(c.id);
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => startDm(c.id)}
+                  className="flex w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-surface-2"
+                >
+                  <MiniAvatar name={c.full_name} role={c.base_role} online={isOnline} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-ink">{c.full_name}</span>
+                    <span className={cn('block text-[11px] capitalize', isOnline ? 'text-helper' : 'text-muted/60')}>
+                      {isOnline ? 'Online' : 'Offline'} · {c.base_role}
+                    </span>
+                  </span>
+                  {dmBusy === c.id && <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />}
+                </button>
+              );
+            })}
+            {filteredClassmates.length === 0 && (
+              <p className="px-4 py-3 text-[11px] text-muted">Nobody matches this filter.</p>
+            )}
+          </div>
+
           {rooms.length === 0 && (
             <div className="p-4">
               <EmptyState
                 icon={<MessageSquare className="h-8 w-8" />}
                 title="No rooms yet"
-                hint="The class room appears as soon as you're connected."
+                hint="The class room appears as soon as you're connected. Pick a classmate to start a direct chat."
               />
             </div>
           )}
@@ -267,9 +517,13 @@ export default function Chat() {
         {!activeRoom ? (
           <div className="flex flex-1 items-center justify-center p-6">
             <EmptyState
-              icon={<PackageOpen className="h-10 w-10" />}
-              title="Select a room"
-              hint="Pick a conversation from the list to start chatting."
+              icon={<MessageSquare className="h-10 w-10" />}
+              title={classmates.length > 0 ? 'Start a conversation' : 'Select a room'}
+              hint={
+                classmates.length > 0
+                  ? 'Pick a classmate from the list on the left to send them a direct message, or open a room.'
+                  : 'Pick a conversation from the list to start chatting.'
+              }
             />
           </div>
         ) : (
@@ -286,17 +540,28 @@ export default function Chat() {
               </div>
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-ink">{activeRoom.name || 'Class Room'}</p>
-                <p className="text-[11px] text-muted">{activeRoom.type === 'global' ? 'Whole class' : activeRoom.peer_name}</p>
+                <p className="flex items-center gap-1 text-[11px] text-muted">
+                  {activeRoom.type === 'global' ? (
+                    <span className="inline-flex items-center gap-1">Whole class <Wifi className="h-3 w-3 text-helper" /></span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1">
+                      {activeRoom.peer_name || 'Direct message'}
+                      <WifiOff className="h-3 w-3 text-muted" />
+                    </span>
+                  )}
+                </p>
               </div>
               <span
                 className={cn(
                   'ml-auto rounded-full px-2 py-0.5 text-[11px] font-medium',
                   activeRoom.type === 'help'
                     ? 'bg-warning/10 text-warning'
-                    : 'bg-helper/10 text-helper'
+                    : activeRoom.type === 'dm'
+                      ? 'bg-accent/10 text-accent'
+                      : 'bg-helper/10 text-helper'
                 )}
               >
-                {activeRoom.type === 'help' ? 'Private help' : 'Class room'}
+                {activeRoom.type === 'help' ? 'Private help' : activeRoom.type === 'dm' ? 'Direct message' : 'Class room'}
               </span>
             </div>
 
@@ -308,13 +573,17 @@ export default function Chat() {
                   </Button>
                 </div>
               )}
-              {loading && <LoadingMessages />}
+              {loading && (
+                <div className="flex items-center justify-center py-10 text-muted">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                </div>
+              )}
 
               {!loading && messages.length === 0 && (
                 <EmptyState
                   icon={<MessageSquare className="h-8 w-8" />}
                   title="No messages yet"
-                  hint="Say hello, or share your project folder with the drop-down attachment button."
+                  hint={activeRoom.type === 'dm' ? 'Say hello to start the conversation.' : 'Say hello, share your project folder, or record a voice note.'}
                 />
               )}
 
@@ -328,6 +597,16 @@ export default function Chat() {
                     setAiCode(m.kind === 'code' ? m.body : '');
                     setAiOpen(true);
                   }}
+                  onReply={() => {
+                    setEditing(null);
+                    setReplyingTo(m);
+                  }}
+                  onEdit={() => {
+                    setReplyingTo(null);
+                    setEditing(m);
+                    setText(m.kind === 'code' || m.kind === 'text' ? m.body : '');
+                  }}
+                  onDelete={() => deleteMessageLocal(m.id)}
                   seenBy={
                     m.sender_id === user?.id
                       ? readers.filter((r) => String(r.user_id) !== String(user?.id))
@@ -335,6 +614,17 @@ export default function Chat() {
                   }
                 />
               ))}
+
+              {typingUsers.length > 0 && (
+                <div className="flex items-center gap-2 text-[11px] text-muted">
+                  <span className="flex gap-0.5">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:120ms]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:240ms]" />
+                  </span>
+                  {typingUsers.map((t) => t.fullName).join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing…
+                </div>
+              )}
               <div ref={endRef} />
             </div>
 
@@ -347,9 +637,33 @@ export default function Chat() {
               </div>
             )}
 
+            {/* Composer */}
             <div className="border-t bg-surface p-3">
+              {replyingTo && (
+                <ReplyBar m={replyingTo} onCancel={() => setReplyingTo(null)} />
+              )}
+              {editing && (
+                <div className="mb-2 flex items-center justify-between rounded-lg border border-warning/30 bg-warning/10 px-3 py-2">
+                  <span className="flex items-center gap-2 text-xs text-warning">
+                    <Pencil className="h-3.5 w-3.5" /> Editing message
+                  </span>
+                  <button onClick={() => setEditing(null)} className="text-warning/70 hover:text-warning">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
               <div className="flex items-end gap-2">
                 <div className="flex shrink-0 flex-col gap-1">
+                  <button
+                    onClick={toggleRecording}
+                    title={recording ? 'Stop recording' : 'Record a voice note'}
+                    className={cn(
+                      'rounded-lg p-2 transition',
+                      recording ? 'bg-danger/15 text-danger' : 'text-muted hover:bg-surface-2 hover:text-ink'
+                    )}
+                  >
+                    {recording ? <Square className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+                  </button>
                   <button
                     onClick={() => {
                       setAiCode('');
@@ -382,9 +696,9 @@ export default function Chat() {
                 {codeMode ? (
                   <textarea
                     value={text}
-                    onChange={(e) => setText(e.target.value)}
+                    onChange={onInput}
                     onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') send();
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') sendText();
                     }}
                     placeholder="Paste code here… Ctrl+Enter to send"
                     rows={4}
@@ -393,14 +707,14 @@ export default function Chat() {
                 ) : (
                   <input
                     value={text}
-                    onChange={(e) => setText(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())}
-                    placeholder={activeRoom.type === 'help' ? 'Type a message…' : 'Message the whole class…'}
+                    onChange={onInput}
+                    onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), sendText())}
+                    placeholder={recording ? 'Recording voice note…' : activeRoom.type === 'dm' ? 'Message…' : activeRoom.type === 'help' ? 'Type a message…' : 'Message the whole class…'}
                     className="h-10 flex-1 rounded-lg border border-border-strong bg-surface-2 px-3 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
                   />
                 )}
 
-                <Button onClick={send} disabled={!text.trim()} size={text ? 'icon' : 'icon'}>
+                <Button onClick={sendText} disabled={!text.trim()} size="icon">
                   <Send className="h-4 w-4" />
                 </Button>
               </div>
@@ -420,7 +734,7 @@ export default function Chat() {
                 onChange={(e) => onPickFiles(e, { folder: true })}
               />
               <p className="mt-1.5 text-center text-[10px] text-muted">
-                Tip: use the paperclip to attach a file, or a whole project folder (it is zipped automatically).
+                Tip: paperclip attaches a file or project folder, mic records a voice note, and Ctrl+Enter sends code.
               </p>
             </div>
           </>
@@ -429,6 +743,20 @@ export default function Chat() {
 
       <AiPanel open={aiOpen} onClose={() => setAiOpen(false)} initialCode={aiCode} />
     </div>
+  );
+}
+
+function MiniAvatar({ name, role = 'student', online }) {
+  return (
+    <span className={cn('relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white', role === 'helper' ? 'bg-helper' : role === 'admin' ? 'bg-admin' : 'bg-student')}>
+      {emojiFor(name)}
+      <span
+        className={cn(
+          'absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface',
+          online ? 'bg-helper' : 'bg-muted/50'
+        )}
+      />
+    </span>
   );
 }
 
@@ -444,7 +772,7 @@ function RoomRow({ room, active, unread, onClick }) {
       <div
         className={cn(
           'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-          room.type === 'global' ? 'bg-accent-soft text-accent' : 'bg-admin/10 text-admin'
+          room.type === 'global' ? 'bg-accent-soft text-accent' : room.type === 'dm' ? 'bg-helper/10 text-helper' : 'bg-admin/10 text-admin'
         )}
       >
         {room.type === 'global' ? <Users className="h-4 w-4" /> : <Hash className="h-4 w-4" />}
@@ -462,8 +790,60 @@ function RoomRow({ room, active, unread, onClick }) {
   );
 }
 
-function MessageBubble({ m, mine, onDownload, onAskAi, seenBy = [] }) {
+function ReplyText({ m }) {
+  if (m.deleted_at) return <em className="not-italic text-muted">This message was deleted</em>;
+  if (m.kind === 'file') return <span>: {m.file_name || 'a file'}</span>;
+  if (m.kind === 'voice') return <span>: 🎙 voice note</span>;
+  if (m.kind === 'code') return <code className="font-mono text-[11px]">{String(m.body || '').slice(0, 60)}</code>;
+  return <span>{String(m.body || '').slice(0, 60)}</span>;
+}
+
+function ReplyBar({ m, onCancel }) {
+  return (
+    <div className="mb-2 flex items-center gap-2 rounded-lg border bg-surface-2 px-3 py-2">
+      <ReplyIcon className="h-4 w-4 shrink-0 text-accent" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[11px] font-medium text-accent">Replying to {m.sender_name || 'someone'}</p>
+        <div className="truncate text-xs text-muted">
+          <ReplyText m={m} />
+        </div>
+      </div>
+      <button onClick={onCancel} className="text-muted hover:text-ink">
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+function VoicePlayer({ m, mine, onDownload }) {
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res = await api.get(`/files/${m.file_id}/download`);
+        if (alive) setUrl(res.url);
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [m.file_id]);
+  return (
+    <div className="flex items-center gap-2">
+      {url ? <audio controls preload="metadata" src={url} className="h-10 w-48 max-w-full" /> : <Spinner className="h-4 w-4" />}
+      <button onClick={onDownload} className={cn('rounded-md p-1', mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-muted hover:bg-surface-2')} title="Download voice note">
+        <Download className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function MessageBubble({ m, mine, onDownload, onAskAi, onReply, onEdit, onDelete, seenBy = [] }) {
   const [copied, setCopied] = useState(false);
+  const [hover, setHover] = useState(false);
 
   const copyCode = async () => {
     try {
@@ -476,6 +856,7 @@ function MessageBubble({ m, mine, onDownload, onAskAi, seenBy = [] }) {
   };
 
   const seenCount = seenBy.filter((r) => Number(r.last_read_id || 0) >= Number(m.id)).length;
+  const isDeleted = !!m.deleted_at;
 
   return (
     <div className={cn('flex gap-2.5', mine ? 'flex-row-reverse' : '')}>
@@ -485,31 +866,41 @@ function MessageBubble({ m, mine, onDownload, onAskAi, seenBy = [] }) {
           <p className="mb-1 px-1 text-[11px] font-medium text-muted">{m.sender_name}</p>
         )}
         <div
+          onMouseEnter={() => setHover(true)}
+          onMouseLeave={() => setHover(false)}
           className={cn(
             'rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed',
             mine ? 'rounded-tr-sm bg-accent text-accent-contrast' : 'rounded-tl-sm border bg-surface shadow-soft text-ink'
           )}
         >
-          {m.kind === 'code' && (
+          {/* reply preview */}
+          {m.reply && (
+            <div className={cn('mb-2 rounded-lg border-l-2 px-2.5 py-1.5 text-xs', mine ? 'border-white/40 bg-white/10' : 'border-accent bg-surface-2')}>
+              <p className={cn('text-[11px] font-medium', mine ? 'text-accent-contrast/80' : 'text-accent')}>
+                ↳ {m.reply.sender_name || 'someone'}
+              </p>
+              <p className={cn('truncate', mine ? 'text-accent-contrast/70' : 'text-muted')}>
+                {ReplyTextView(m.reply)}
+              </p>
+            </div>
+          )}
+
+          {m.kind === 'code' && !isDeleted && (
             <div className="relative">
               <div className="absolute right-2 top-2 flex gap-1">
                 <button
                   onClick={onAskAi}
                   title="Ask Korana AI about this code"
-                  className={cn(
-                    'rounded-md p-1 transition',
-                    mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-muted hover:bg-surface-2'
-                  )}
+                  className={cn('rounded-md p-1 transition',
+                    mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-muted hover:bg-surface-2')}
                 >
                   <Bot className="h-3.5 w-3.5" />
                 </button>
                 <button
                   onClick={copyCode}
                   title="Copy code"
-                  className={cn(
-                    'rounded-md p-1 transition',
-                    mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-muted hover:bg-surface-2'
-                  )}
+                  className={cn('rounded-md p-1 transition',
+                    mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-muted hover:bg-surface-2')}
                 >
                   {copied ? <Check className="h-3.5 w-3.5 text-helper" /> : <Copy className="h-3.5 w-3.5" />}
                 </button>
@@ -520,7 +911,7 @@ function MessageBubble({ m, mine, onDownload, onAskAi, seenBy = [] }) {
             </div>
           )}
 
-          {m.kind === 'file' && (
+          {m.kind === 'file' && !isDeleted && (
             <button onClick={onDownload} className="flex items-center gap-3 text-left">
               <FileIcon className={cn('h-6 w-6 shrink-0', mine ? 'text-accent-contrast/80' : 'text-accent')} />
               <span className="min-w-0">
@@ -533,25 +924,66 @@ function MessageBubble({ m, mine, onDownload, onAskAi, seenBy = [] }) {
             </button>
           )}
 
-          {m.kind === 'text' && <span className="whitespace-pre-wrap break-words">{m.body}</span>}
+          {m.kind === 'voice' && !isDeleted && <VoicePlayer m={m} mine={mine} onDownload={onDownload} />}
+
+          {m.kind === 'text' && !isDeleted && <span className="whitespace-pre-wrap break-words">{m.body}</span>}
+
+          {isDeleted && (
+            <span className="flex items-center gap-2 text-sm italic opacity-60">
+              <X className="h-4 w-4" /> This message was deleted
+            </span>
+          )}
+
+          {/* hover actions */}
+          {hover && !isDeleted && (
+            <div className={cn('mt-2 flex gap-1 border-t pt-1.5', mine ? 'border-white/15 justify-end' : 'border-border')}>
+              <ActionBtn mine={mine} title="Reply" onClick={onReply}><ReplyIcon className="h-3.5 w-3.5" /></ActionBtn>
+              {mine && m.kind !== 'voice' ? (
+                <ActionBtn mine={mine} title="Edit" onClick={onEdit}><Pencil className="h-3.5 w-3.5" /></ActionBtn>
+              ) : null}
+              {mine ? (
+                <ActionBtn mine={mine} title="Delete" onClick={onDelete} danger><Trash2 className="h-3.5 w-3.5" /></ActionBtn>
+              ) : null}
+            </div>
+          )}
         </div>
-        <p className={cn('mt-1 flex items-center gap-1 px-1 text-[10px]', mine ? 'justify-end text-right' : 'text-muted')}>
+        {/* footer */}
+        {m.kind !== 'voice' && <p className={cn('mt-1 flex items-center gap-1 px-1 text-[10px]', mine ? 'justify-end text-right' : 'text-muted')}>
           <span className="text-muted">{formatTime(m.created_at)}</span>
-          {mine && (
+          {m.edited_at && <span className="italic opacity-70">(edited)</span>}
+          {mine && !isDeleted && (
             <span className={cn('font-medium', seenCount > 0 ? 'text-helper' : 'text-muted/70')}>
               {seenCount > 0 ? (seenCount > 1 ? `Seen by ${seenCount}` : 'Seen') : 'Sent'}
             </span>
           )}
-        </p>
+        </p>}
       </div>
     </div>
   );
 }
 
-function LoadingMessages() {
+function ReplyTextView(r) {
+  if (!r) return null;
+  if (r.deleted_at) return <span>This message was deleted</span>;
+  if (r.kind === 'file') return `Sent a file${r.file_name ? ': ' + r.file_name : ''}`;
+  if (r.kind === 'voice') return '🎙 Voice note';
+  if (r.kind === 'code') return '💻 Code block';
+  return r.body || '';
+}
+
+function ActionBtn({ mine, title, onClick, danger, children }) {
   return (
-    <div className="flex items-center justify-center py-10 text-muted">
-      <Loader2 className="h-5 w-5 animate-spin" />
-    </div>
+    <button
+      onClick={onClick}
+      title={title}
+      className={cn(
+        'rounded-md p-1 transition',
+        danger
+          ? (mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-danger/80 hover:bg-danger/10 hover:text-danger')
+          : (mine ? 'text-accent-contrast/70 hover:bg-white/20' : 'text-muted hover:bg-surface-2 hover:text-ink')
+      )}
+    >
+      {children}
+    </button>
   );
 }
